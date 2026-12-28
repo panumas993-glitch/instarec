@@ -1,10 +1,12 @@
 import html
+import asyncio
 import json
 import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from curl_cffi import CurlOpt
 from curl_cffi.requests import AsyncSession as CffiAsyncSession
 from curl_cffi.requests.errors import RequestsError as CffiRequestsError
 
@@ -12,6 +14,9 @@ from .. import log
 from .exceptions import AuthError, InstagramError, NetworkError, UserNotFoundError
 
 TIMEOUT_SECONDS = 10
+FETCH_ATTEMPTS = 3
+# Windows: curl_cffi async can fail with "Resolving timed out" unless the lookup is IPv4 only.
+CURL_OPTIONS = {CurlOpt.IPRESOLVE: 1}  # CURL_IPRESOLVE_V4
 
 BASE_HEADERS = {
     "x-ig-app-id": "936619743392459",
@@ -52,12 +57,16 @@ def normalize_identifier(identifier: str) -> str:
 async def fetch_url(
     url: str, headers: dict[str, str], cookies: dict[str, str], proxy: str | None
 ) -> tuple[int, str, str]:
-    try:
-        async with CffiAsyncSession(impersonate="chrome") as session:
-            resp = await session.get(url, headers=headers, cookies=cookies, proxy=proxy, timeout=TIMEOUT_SECONDS)
-            return resp.status_code, resp.text, str(resp.url)
-    except (TimeoutError, CffiRequestsError) as e:
-        raise NetworkError(f"Network error querying Instagram ({type(e).__name__}): {e}") from e
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            async with CffiAsyncSession(impersonate="chrome", curl_options=CURL_OPTIONS) as session:
+                resp = await session.get(url, headers=headers, cookies=cookies, proxy=proxy, timeout=TIMEOUT_SECONDS)
+                return resp.status_code, resp.text, str(resp.url)
+        except (TimeoutError, CffiRequestsError) as e:
+            if attempt == FETCH_ATTEMPTS:
+                raise NetworkError(f"Network error querying Instagram ({type(e).__name__}): {e}") from e
+            log.API.debug(f"Request attempt {attempt} failed, retrying: {e}")
+            await asyncio.sleep(attempt)
 
 
 def _find_relay_user(value: Any) -> dict | None:

@@ -155,7 +155,7 @@ class InstagramSession:
     async def _login(self) -> Client:
         client = Client(proxy=self.proxy, delay_range=[1, 2])
         await asyncio.to_thread(self._load_settings, client)
-        client.set_retry_config(private_transport="curl")
+        client.set_retry_config(private_transport="requests")
         had_session = bool(client.user_id)
 
         username, password, totp_seed = self.credentials.username, self.credentials.password, self.credentials.totp_seed
