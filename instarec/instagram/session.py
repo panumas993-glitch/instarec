@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import sys
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any, TypeVar
 
 from aiograpi import Client
 from aiograpi.exceptions import ChallengeRequired, ClientLoginRequired, LoginRequired, TwoFactorRequired
+from curl_cffi import CurlOpt
 
 from .. import log
 from ..proxy import normalize_proxy_url
@@ -62,6 +64,20 @@ def _replacing(path: Path) -> Iterator[Path]:
     temporary.touch(mode=0o600)
     yield temporary
     temporary.replace(path)
+
+
+def _force_ipv4(client: Client) -> None:
+    """Windows workaround: curl_cffi async can fail with "Resolving timed out" unless the lookup is IPv4 only.
+
+    lookup.py sets the same option on its own session. Here aiograpi owns the session, so the option is added to its
+    curl transport, which keeps the transport's TLS and HTTP/2 settings.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        client.private._client._transport._curl_options[CurlOpt.IPRESOLVE] = 1  # CURL_IPRESOLVE_V4
+    except AttributeError:  # private aiograpi internals, which an update can change
+        log.API.warning("Could not force IPv4 on the aiograpi transport.")
 
 
 class InstagramSession:
@@ -155,7 +171,8 @@ class InstagramSession:
     async def _login(self) -> Client:
         client = Client(proxy=self.proxy, delay_range=[1, 2])
         await asyncio.to_thread(self._load_settings, client)
-        client.set_retry_config(private_transport="requests")
+        client.set_retry_config(private_transport="curl")
+        _force_ipv4(client)
         had_session = bool(client.user_id)
 
         username, password, totp_seed = self.credentials.username, self.credentials.password, self.credentials.totp_seed

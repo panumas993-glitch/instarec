@@ -2,6 +2,7 @@ import html
 import asyncio
 import json
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ from .exceptions import AuthError, InstagramError, NetworkError, UserNotFoundErr
 TIMEOUT_SECONDS = 10
 FETCH_ATTEMPTS = 3
 # Windows: curl_cffi async can fail with "Resolving timed out" unless the lookup is IPv4 only.
-CURL_OPTIONS = {CurlOpt.IPRESOLVE: 1}  # CURL_IPRESOLVE_V4
+CURL_OPTIONS = {CurlOpt.IPRESOLVE: 1} if sys.platform == "win32" else {}  # 1 = CURL_IPRESOLVE_V4
 
 BASE_HEADERS = {
     "x-ig-app-id": "936619743392459",
